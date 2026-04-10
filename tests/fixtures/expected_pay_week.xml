@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TimeCards Version="2.3">
+  <TimeCard>
+    <TimeCardNo>614</TimeCardNo>
+    <EmployeeName>Akira Kotagama</EmployeeName>
+    <Shift>
+      <ShiftHours>
+        <StartTime>2026-03-19T21:00:00</StartTime>
+        <FinishTime>2026-03-19T22:52:30</FinishTime>
+        <Department>11</Department>
+        <Job />
+      </ShiftHours>
+      <ShiftHours>
+        <StartTime>2026-03-19T23:22:30</StartTime>
+        <FinishTime>2026-03-20T01:15:00</FinishTime>
+        <Department>11</Department>
+        <Job />
+      </ShiftHours>
+    </Shift>
+    <Shift>
+      <ShiftHours>
+        <StartTime>2026-03-20T09:00:00</StartTime>
+        <FinishTime>2026-03-20T12:00:00</FinishTime>
+        <Department>11</Department>
+        <Job />
+      </ShiftHours>
+    </Shift>
+    <TotalHours>6.75</TotalHours>
+  </TimeCard>
+  <TimeCard>
+    <TimeCardNo>1001</TimeCardNo>
+    <EmployeeName>Jane Smith</EmployeeName>
+    <Shift>
+      <ShiftHours>
+        <StartTime>2026-03-18T09:00:00</StartTime>
+        <FinishTime>2026-03-18T12:00:00</FinishTime>
+        <Department>11</Department>
+        <Job />
+      </ShiftHours>
+      <ShiftHours>
+        <StartTime>2026-03-18T17:00:00</StartTime>
+        <FinishTime>2026-03-18T22:00:00</FinishTime>
+        <Department>11</Department>
+        <Job />
+      </ShiftHours>
+    </Shift>
+    <TotalHours>8</TotalHours>
+  </TimeCard>
+</TimeCards>
