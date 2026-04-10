@@ -1,0 +1,11 @@
+{
+  "name": "wage-team",
+  "private": true,
+  "description": "Python CLI in src/; browser app in web/. Use npm scripts below or cd web.",
+  "scripts": {
+    "install:web": "npm install --prefix web",
+    "dev": "npm run dev --prefix web",
+    "build:web": "npm run build --prefix web",
+    "test:web": "npm run test --prefix web"
+  }
+}

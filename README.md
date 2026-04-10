@@ -33,6 +33,43 @@ After install, the console entry point `connecteam-to-wageeasy` is available wit
 
 The written file is UTF-8 XML (TimeCards v2.3); use a `.wtc` extension on `--output` if your payroll workflow expects that filename instead of `.xml`.
 
+## Browser app (TypeScript, local-only)
+
+The [`web/`](web/) package is a static **Vite** site: conversion runs **entirely in the user’s browser** (FileReader + the same rules as the Python tool). **No files are uploaded** to GitHub or any other server unless you add analytics or APIs yourself.
+
+### Develop and test
+
+From the **repository root** (after installing web deps once):
+
+```bash
+npm run install:web
+npm run dev
+```
+
+Or from [`web/`](web/):
+
+```bash
+cd web
+npm install
+npm run dev
+```
+
+```bash
+cd web
+npm test
+npm run build
+```
+
+From the root you can also run `npm run test:web` and `npm run build:web`.
+
+Vitest compares output to [`tests/fixtures/expected_pay_week.xml`](tests/fixtures/expected_pay_week.xml) for parity with the CLI.
+
+### GitHub Pages
+
+Workflow [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml) builds `web/` and deploys `dist/` via **GitHub Actions**. In the repository **Settings → Pages**, set **Source** to **GitHub Actions**.
+
+The site is served under **`https://<user>.github.io/<repo>/`**. The Vite **`base`** path must match the repository name: the workflow sets `VITE_BASE=/<repo>/`. If you rename the repo, update that variable (or add a repository variable) so asset URLs resolve.
+
 ## Behaviour (summary)
 
 - **Mappings:** [`mappings/departments.csv`](mappings/departments.csv) (`key` → `department_id`) and [`mappings/employees.csv`](mappings/employees.csv) (`connecteam_user_id` → `time_card_no`). Department lookup uses **Job first**, then **Location** (see [`mappings/README.md`](mappings/README.md)).
