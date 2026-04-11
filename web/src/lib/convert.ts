@@ -26,7 +26,7 @@ function ensureByteCap(label: string, text: string, maxBytes: number | null | un
   const n = utf8ByteLength(text);
   if (n > maxBytes) {
     throw new ConversionError(
-      `${label}: file is ${n} bytes; exceeds --max-bytes-per-file (${maxBytes})`,
+      `${label}: file is ${n} bytes; exceeds max bytes per file limit (${maxBytes})`,
     );
   }
 }

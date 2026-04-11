@@ -1,0 +1,50 @@
+{
+  "version": "0.2",
+  "language": "en",
+  "files": [
+    "README.md",
+    "mappings/README.md",
+    "src/**/*.py",
+    "web/src/**/*.ts",
+    "tests/**/*.py"
+  ],
+  "ignorePaths": [
+    "node_modules",
+    "web/node_modules",
+    "web/dist",
+    ".venv",
+    ".venv-audit"
+  ],
+  "words": [
+    "Akira",
+    "Behaviour",
+    "codepoint",
+    "Connecteam",
+    "connecteam",
+    "csv",
+    "fieldnames",
+    "keepends",
+    "Kotagama",
+    "mdir",
+    "noopener",
+    "nullable",
+    "payroll",
+    "pytest",
+    "PYTHONPATH",
+    "segs",
+    "splitlines",
+    "stdlib",
+    "strptime",
+    "timesheet",
+    "TimeCard",
+    "TimeCards",
+    "unmapped",
+    "venv",
+    "Vitest",
+    "WageEasy",
+    "wageeasy",
+    "WageTeam",
+    "WTC"
+  ],
+  "ignoreRegExpList": ["/\\bakira\\b/i"]
+}

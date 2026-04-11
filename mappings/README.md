@@ -48,4 +48,4 @@ The converter accepts common header variants (see `COLUMN_ALIASES` in `src/wage_
 
 **Assumption:** Date and times are **venue-local**; no timezone in the XML (ISO 8601 without offset), matching WageEasy expectations in your audit.
 
-Date formats: `YYYY-MM-DD`, `DD/MM/YYYY`, `MM/DD/YYYY` (ambiguous dates use dayfirst=True for `DD/MM/YYYY` when separator is `/`).
+Date formats: `YYYY-MM-DD`, `DD/MM/YYYY`, `MM/DD/YYYY`. For slash-separated dates, `DD/MM/YYYY` is parsed before `MM/DD/YYYY` (see `parse_date` in `csv_parse.py`).
