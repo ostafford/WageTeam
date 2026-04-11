@@ -67,21 +67,17 @@ app.innerHTML = `
       <label for="file">Timesheet (CSV / XLSX) or WageEasy export (.wtc / .xml)</label>
       <input type="file" id="file" accept=".csv,.xlsx,.wtc,.xml,text/csv,text/plain,application/xml,text/xml,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required />
     </fieldset>
-    <details class="advanced-mappings" id="advancedMappings">
-      <summary>Advanced: import existing mapping CSVs</summary>
+    <fieldset>
+      <legend>Break placement</legend>
       <p class="fieldset-help">
-        Optional. When set, the audit and wizard start from these files instead of the bundled sample <code>mappings/</code> (same columns as in the repo).
+        When &quot;Total Break Time&quot; splits a shift, this controls how paid time is split around unpaid break minutes.
       </p>
-      <label for="deptCsv">departments.csv</label>
-      <input type="file" id="deptCsv" accept=".csv,text/csv" />
-      <label for="empCsv">employees.csv</label>
-      <input type="file" id="empCsv" accept=".csv,text/csv" />
-      <label for="breakPaidSplit">Break placement when &quot;Total Break Time&quot; splits a shift</label>
+      <label for="breakPaidSplit">Split mode</label>
       <select id="breakPaidSplit" aria-label="How paid time is split around unpaid break minutes">
         <option value="midpoint" selected>Midpoint (default)</option>
         <option value="late_first">Later gap (longer first paid block when paid seconds are odd)</option>
       </select>
-    </details>
+    </fieldset>
     <button type="submit" id="submitBtn">Convert and download</button>
   </form>
   <dialog id="mappingDialog" class="mapping-dialog" aria-labelledby="mappingDialogTitle" aria-modal="true">
@@ -206,7 +202,7 @@ function showSuccessPanel(
     const mapIntro = document.createElement("p");
     mapIntro.className = "feedback-detail";
     mapIntro.textContent =
-      "Download the mapping CSVs used for this conversion (including anything you entered in the wizard) to reuse next time under Advanced: import existing mapping CSVs.";
+      "Download the mapping CSVs used for this conversion (including anything you entered in the wizard). For scripted runs, pass them to the Python CLI with --mappings.";
     const btnRow = document.createElement("div");
     btnRow.className = "success-mappings-buttons";
     const empBtn = document.createElement("button");
@@ -430,8 +426,7 @@ const okEl = app.querySelector<HTMLDivElement>("#success")!;
 const themeSelect = app.querySelector<HTMLSelectElement>("#themeSelect")!;
 const submitBtn = app.querySelector<HTMLButtonElement>("#submitBtn")!;
 const fileInput = app.querySelector<HTMLInputElement>("#file")!;
-const deptCsvInput = app.querySelector<HTMLInputElement>("#deptCsv")!;
-const empCsvInput = app.querySelector<HTMLInputElement>("#empCsv")!;
+const breakPaidSplitSelect = app.querySelector<HTMLSelectElement>("#breakPaidSplit")!;
 const loadingPanel = app.querySelector<HTMLDivElement>("#loadingPanel")!;
 const loadingText = app.querySelector<HTMLParagraphElement>("#loadingText")!;
 
@@ -439,8 +434,7 @@ function setFormBusy(busy: boolean): void {
   form.setAttribute("aria-busy", busy ? "true" : "false");
   submitBtn.disabled = busy;
   fileInput.disabled = busy;
-  deptCsvInput.disabled = busy;
-  empCsvInput.disabled = busy;
+  breakPaidSplitSelect.disabled = busy;
 }
 
 function setLoading(visible: boolean, message = ""): void {
@@ -491,10 +485,8 @@ form.addEventListener("submit", async (ev) => {
       setLoading(true, "Reading spreadsheet…");
     }
     const csvText = await readTimesheetAsCsvText(file);
-    const deptCsv =
-      deptCsvInput.files?.[0] != null ? await readFileAsText(deptCsvInput.files[0]) : DEFAULT_DEPARTMENTS_CSV;
-    const empCsv =
-      empCsvInput.files?.[0] != null ? await readFileAsText(empCsvInput.files[0]) : DEFAULT_EMPLOYEES_CSV;
+    const deptCsv = DEFAULT_DEPARTMENTS_CSV;
+    const empCsv = DEFAULT_EMPLOYEES_CSV;
 
     setLoading(true, "Checking timesheet…");
     const departments = loadDepartments(deptCsv, "departments.csv");
@@ -517,9 +509,8 @@ form.addEventListener("submit", async (ev) => {
     }
 
     setLoading(true, "Building WTC…");
-    const breakPaidSplitEl = document.querySelector<HTMLSelectElement>("#breakPaidSplit");
     const breakPaidSplit =
-      breakPaidSplitEl?.value === "late_first" ? "late_first" : "midpoint";
+      breakPaidSplitSelect.value === "late_first" ? "late_first" : "midpoint";
     const xml = convertFromTexts(csvText, finalDeptCsv, finalEmpCsv, { breakPaidSplit });
     const outName = `${base}.wtc`;
     setLoading(true, "Saving file…");
