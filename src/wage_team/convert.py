@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import defaultdict
 from pathlib import Path
 
-from wage_team.break_split import midpoint_break_segments
+from wage_team.break_split import break_paid_segments
 from wage_team.csv_parse import SourceRow, iter_source_rows
 from wage_team.datetime_utils import shift_start_end
 from wage_team.errors import (
@@ -20,6 +20,48 @@ from wage_team.mappings import (
     resolve_department,
 )
 from wage_team.xml_build import EmployeeCard, Segment, ShiftDay, build_timecards_tree, tree_to_string
+
+
+def _bump_unmapped_employee(
+    agg: dict[str, tuple[int, int]],
+    connecteam_user_id: str,
+    row_number: int,
+) -> None:
+    if connecteam_user_id not in agg:
+        agg[connecteam_user_id] = (1, row_number)
+    else:
+        count, first = agg[connecteam_user_id]
+        agg[connecteam_user_id] = (count + 1, first)
+
+
+def _bump_unmapped_department(
+    agg: dict[tuple[str, str], tuple[int, int]],
+    job: str,
+    location: str,
+    row_number: int,
+) -> None:
+    key = (job, location)
+    if key not in agg:
+        agg[key] = (1, row_number)
+    else:
+        count, first = agg[key]
+        agg[key] = (count + 1, first)
+
+
+def _format_unmapped_employee_summary(connecteam_user_id: str, count: int, first_row: int) -> str:
+    rows_word = "row" if count == 1 else "rows"
+    return (
+        f"Unmapped Connecteam user id {connecteam_user_id!r}: {count} {rows_word}, "
+        f"first at Row {first_row} (add to mappings/employees.csv)"
+    )
+
+
+def _format_unmapped_department_summary(job: str, location: str, count: int, first_row: int) -> str:
+    rows_word = "row" if count == 1 else "rows"
+    return (
+        f"Unmapped department for job={job!r} location={location!r}: {count} {rows_word}, "
+        f"first at Row {first_row} (add key to mappings/departments.csv)"
+    )
 
 
 def _ensure_file_size_cap(path: Path, max_bytes: int | None) -> None:
@@ -68,6 +110,7 @@ def convert_file(
     *,
     max_bytes_per_file: int | None = None,
     max_data_rows: int | None = None,
+    break_paid_split: str = "midpoint",
 ) -> str:
     dept_path, emp_path = _mapping_paths(mappings_dir)
     for p in (dept_path, emp_path, input_csv):
@@ -78,6 +121,8 @@ def convert_file(
 
     work: dict[str, dict] = {}
     errors: list[str] = []
+    unmapped_employees: dict[str, tuple[int, int]] = {}
+    unmapped_departments: dict[tuple[str, str], tuple[int, int]] = {}
 
     for row in rows:
         try:
@@ -87,12 +132,19 @@ def convert_file(
             assert dept is not None
 
             start_dt, end_dt = shift_start_end(row.shift_date, row.start_time, row.end_time)
-            segment_bounds = midpoint_break_segments(
+            segment_bounds = break_paid_segments(
                 start_dt,
                 end_dt,
                 row.break_minutes,
                 row_number=row.row_number,
+                paid_split=break_paid_split,
             )
+        except UnmappedEmployeeError as e:
+            _bump_unmapped_employee(unmapped_employees, e.connecteam_user_id, e.row_number)
+            continue
+        except UnmappedDepartmentError as e:
+            _bump_unmapped_department(unmapped_departments, e.job, e.location, e.row_number)
+            continue
         except (ConversionError, RowParseError) as e:
             errors.append(str(e))
             continue
@@ -108,8 +160,23 @@ def convert_file(
         for s, e in segment_bounds:
             day_map[row.shift_date].append(Segment(start=s, finish=e, department_id=dept))
 
-    if errors:
-        raise ConversionError("Conversion failed:\n" + "\n".join(errors))
+    if unmapped_employees or unmapped_departments or errors:
+        emp_lines = [
+            _format_unmapped_employee_summary(uid, count, first_row)
+            for uid, (count, first_row) in sorted(
+                unmapped_employees.items(),
+                key=lambda kv: kv[0],
+            )
+        ]
+        dept_lines = [
+            _format_unmapped_department_summary(job, loc, count, first_row)
+            for (job, loc), (count, first_row) in sorted(
+                unmapped_departments.items(),
+                key=lambda kv: (kv[0][0], kv[0][1]),
+            )
+        ]
+        all_lines = [*emp_lines, *dept_lines, *errors]
+        raise ConversionError("Conversion failed:\n" + "\n".join(all_lines))
 
     cards: list[EmployeeCard] = []
     for data in work.values():

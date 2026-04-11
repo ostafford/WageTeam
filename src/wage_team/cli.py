@@ -47,6 +47,12 @@ def main(argv: list[str] | None = None) -> int:
         metavar="N",
         help="Reject timesheet CSV if it has more than N data rows, excluding header (default: no limit)",
     )
+    p.add_argument(
+        "--break-paid-split",
+        choices=("midpoint", "late_first"),
+        default="midpoint",
+        help="How to split paid time around unpaid break minutes (default: midpoint)",
+    )
     args = p.parse_args(argv)
 
     if args.max_bytes_per_file is not None and args.max_bytes_per_file < 0:
@@ -60,6 +66,7 @@ def main(argv: list[str] | None = None) -> int:
             args.mappings,
             max_bytes_per_file=args.max_bytes_per_file,
             max_data_rows=args.max_data_rows,
+            break_paid_split=args.break_paid_split,
         )
     except ConversionError as e:
         print(e, file=sys.stderr)

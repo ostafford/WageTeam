@@ -2,7 +2,7 @@ from datetime import date, datetime, time, timedelta
 
 import pytest
 
-from wage_team.break_split import midpoint_break_segments
+from wage_team.break_split import break_paid_segments, midpoint_break_segments
 from wage_team.datetime_utils import shift_start_end
 from wage_team.errors import RowParseError
 
@@ -57,3 +57,26 @@ def test_break_exceeds_shift_errors() -> None:
     end = datetime(2026, 3, 20, 10, 0, 0)
     with pytest.raises(RowParseError):
         midpoint_break_segments(start, end, 120, row_number=5)
+
+
+def test_late_first_swaps_one_second_vs_midpoint_when_paid_seconds_odd() -> None:
+    """When total paid seconds is odd, late_first assigns the extra second to the first block."""
+    start = datetime(2026, 3, 20, 10, 0, 0)
+    end = datetime(2026, 3, 20, 12, 0, 1)
+    mid = break_paid_segments(start, end, 1, row_number=1, paid_split="midpoint")
+    late = break_paid_segments(start, end, 1, row_number=1, paid_split="late_first")
+    (m0, m1), (m2, m3) = mid
+    (l0, l1), (l2, l3) = late
+    assert m0 == l0 == start
+    assert m3 == l3 == end
+    assert m1 == datetime(2026, 3, 20, 10, 59, 30)
+    assert l1 == datetime(2026, 3, 20, 10, 59, 31)
+    assert int((m1 - m0).total_seconds()) + 1 == int((l1 - l0).total_seconds())
+    assert m1 != l1
+
+
+def test_invalid_paid_split_errors() -> None:
+    start = datetime(2026, 3, 20, 9, 0, 0)
+    end = datetime(2026, 3, 20, 12, 0, 0)
+    with pytest.raises(RowParseError):
+        break_paid_segments(start, end, 5, row_number=3, paid_split="nope")

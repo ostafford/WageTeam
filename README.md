@@ -27,7 +27,7 @@ PYTHONPATH=src python -m wage_team.cli \
   --output wageeasy_import.xml
 ```
 
-Optional: `--max-bytes-per-file N` and `--max-data-rows N` (see Behaviour).
+Optional: `--max-bytes-per-file N`, `--max-data-rows N`, and `--break-paid-split midpoint|late_first` (see Behaviour).
 
 After install, the console entry point `connecteam-to-wageeasy` is available with the same flags.
 
@@ -36,6 +36,14 @@ The written file is UTF-8 XML (TimeCards v2.3); use a `.wtc` extension on `--out
 ## Browser app (TypeScript, local-only)
 
 The [`web/`](web/) package is a static **Vite** site: conversion runs **entirely in the user’s browser** (FileReader + the same rules as the Python tool). **No files are uploaded** to GitHub or any other server unless you add analytics or APIs yourself.
+
+The browser UI is **wizard-first** for Connecteam → WageEasy:
+
+- **CSV or XLSX** Connecteam-style timesheet → **`.wtc`** (TimeCards v2.3 XML). XLSX uses the **first worksheet only**; the importer **scans the first 50 rows** for a recognizable Connecteam header row (e.g. overview exports with a **title row** above the column headers). The **Python CLI** reads **CSV only**—use the browser for XLSX, or export CSV from Connecteam. After submit, the app **audits** the file against mapping rules. If any Connecteam user ID or Job/Location is missing from the current maps, a **dialog** collects WageEasy **time card numbers** and **department ids**; then conversion runs in the browser (nothing is uploaded).
+- **Defaults:** The build embeds the **sample** [`mappings/departments.csv`](mappings/departments.csv) and [`mappings/employees.csv`](mappings/employees.csv) (demo data). **Advanced:** expand **Import existing mapping CSVs** to start the audit from your own files (same columns as [`mappings/README.md`](mappings/README.md)) instead of those samples. The **Python CLI** with `--mappings` is still the best fit for scripted or repeatable runs.
+- **`.wtc` or `.xml`** WageEasy TimeCards export → best-effort **`.csv`**: one row per `<ShiftHours>` segment, **break minutes are always 0**, and the **User ID** column is the **time card number** (Connecteam user id is not stored in WTC). The **Job** column is filled from the inverse of the bundled department map when the department id matches.
+
+Optional byte/row limits exist only on the **CLI**, not in the browser form.
 
 ### Develop and test
 
@@ -64,6 +72,20 @@ From the root you can also run `npm run test:web` and `npm run build:web`.
 
 Vitest compares output to [`tests/fixtures/expected_pay_week.xml`](tests/fixtures/expected_pay_week.xml) for parity with the CLI.
 
+## Accuracy and validation
+
+Stakeholders sometimes ask for “99% accurate” conversion. That phrase is ambiguous; agree on which dimension you are measuring:
+
+| Dimension | What WageTeam guarantees | How to validate |
+|-----------|-------------------------|------------------|
+| **Import / structure** | UTF-8 `TimeCards` XML version **2.3** with expected elements (`TimeCard`, `Shift`, `ShiftHours`, `TotalHours`). | Import the generated `.wtc` / `.xml` in WageEasy (or your UAT company) and confirm the importer accepts the file. |
+| **Worked hours (totals)** | For each source row, segment lengths sum to **clock wall minus unpaid break minutes** (when break is valid). `<TotalHours>` per employee matches the sum of all that employee’s segments. | Spot-check a few employees against Connecteam totals for the same pay window. |
+| **Payroll dollars / awards** | **Not** modeled here. WageEasy applies tax, super, award interpretation, rounding, and costing after import ([Access WageEasy](https://www.theaccessgroup.com/en-au/products/wageeasy/)). | Reconcile pays in WageEasy; treat this tool as **time card transport + mapping**, not payroll calculation. |
+
+**Automated checks in this repo:** `pytest` and `npm run test:web` cover parsing, mapping failures, overnight shifts, break handling, and golden XML for the sample pay week ([`tests/fixtures/pay_week_sample.csv`](tests/fixtures/pay_week_sample.csv)). They do **not** certify WageEasy’s internal rules or Connecteam export quirks for every customer.
+
+**Recommended acceptance process:** (1) run conversion on a real export in a test WageEasy company, (2) confirm import success and spot-check hours, (3) document any export-specific column quirks for your org.
+
 ### GitHub Pages
 
 Workflow [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml) builds `web/` and deploys `dist/` via **GitHub Actions**. In the repository **Settings → Pages**, set **Source** to **GitHub Actions**.
@@ -74,10 +96,14 @@ The site is served under **`https://<user>.github.io/<repo>/`**. The Vite **`bas
 
 - **Mappings:** [`mappings/departments.csv`](mappings/departments.csv) (`key` → `department_id`) and [`mappings/employees.csv`](mappings/employees.csv) (`connecteam_user_id` → `time_card_no`). Department lookup uses **Job first**, then **Location** (see [`mappings/README.md`](mappings/README.md)).
 - **Overnight shifts:** If end clock time is not after start on the shift date, the end is moved to the next calendar day.
-- **Breaks:** WageEasy has no break field; unpaid break minutes are represented as a gap between two `<ShiftHours>` segments. Paid time is split **at the midpoint** of the shift (second-by-second; first half gets `floor(paid_seconds/2)`).
+- **Breaks:** WageEasy has no break field; unpaid break minutes are represented as a gap between two `<ShiftHours>` segments. Connecteam usually does not export **when** the break was taken, so paid time is split into two segments using a configurable rule (see below). Totals are unchanged; only segment boundaries differ.
+  - **`midpoint` (default):** first paid block uses `floor(paid_seconds / 2)`, the second gets the remainder (gap in the middle).
+  - **`late_first`:** first block uses `ceil(paid_seconds / 2)` (longer first paid block, unpaid gap starts later when paid seconds are odd).  
+  **CLI:** `--break-paid-split midpoint|late_first`. **Browser:** Advanced → “Break placement”. Connecteam does not supply break start/end in the standard columns; if you need exact segment times, adjust times in WageEasy after import or extend the export pipeline later.
+- **Preamble and merged dates:** Rows with **empty date and empty start and end** are skipped (even if User ID or name cells contain text), so subtitle lines under the header do not trigger `empty date` errors. When the **date cell is blank** but **start and end times are both present**, the shift date is **forward-filled** from the previous kept row (common Excel / Connecteam merged-date layout). The **first** data row must still have an explicit date; otherwise the run fails with an inherit error instead of guessing.
 - **Same calendar date:** Multiple CSV rows for one employee on the same date are merged into **one** `<Shift>` with chronologically ordered `<ShiftHours>`.
 - **Totals:** `<TotalHours>` is the sum of all segment lengths for that employee (decimal hours, trailing zeros stripped).
-- **Errors:** Unmapped user IDs or department keys produce a failed run listing affected rows (no silent defaults).
+- **Errors:** Unmapped user IDs or department keys produce a failed run (no silent defaults). Repeated unmapped **employee** or **department** keys are reported **once per key** with a row count and the first affected row number; other row errors (for example parse or name mismatch) are still listed per row.
 - **Privacy:** Error messages are printed to **stderr** and can include row numbers plus values from the CSV or mappings (for example user id, job, location, or name mismatch). Avoid redirecting stderr to shared or public logs if that would violate your handling rules for employee-related data.
 - **Limits (optional):** `--max-bytes-per-file` rejects the Connecteam CSV or either mapping file if its size exceeds the limit. `--max-data-rows` rejects the timesheet CSV if it contains more than that many data rows (excluding the header). Both are off by default.
 - **XML / CSV hygiene:** NUL (U+0000) bytes are removed from CSV text before parsing (the stdlib CSV reader cannot read them). Other characters illegal in XML 1.0 are stripped from values written into the WTC XML (`TimeCardNo`, `EmployeeName`, `Department`).
@@ -88,7 +114,7 @@ The site is served under **`https://<user>.github.io/<repo>/`**. The Vite **`bas
 PYTHONPATH=src python -m pytest tests/ -v
 ```
 
-Fixtures cover the 2026-03-16–22-style pay week: overnight shift + break split, same-day double segment, and unmapped department failure. Golden XML: [`tests/fixtures/expected_pay_week.xml`](tests/fixtures/expected_pay_week.xml).
+Fixtures cover the 2026-03-16–22-style pay week: overnight shift + break split, same-day double segment, and unmapped department failure. Golden XML: [`tests/fixtures/expected_pay_week.xml`](tests/fixtures/expected_pay_week.xml). A minimal Connecteam-style **XLSX** with a title row above headers lives at [`tests/fixtures/connecteam_style_timesheet.xlsx`](tests/fixtures/connecteam_style_timesheet.xlsx); regenerate it with `npm run generate:fixture-xlsx` from the repo root (requires `web` dependencies installed).
 
 ## Assumptions
 

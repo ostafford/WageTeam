@@ -68,6 +68,22 @@ def test_output_matches_golden_xml_file() -> None:
     assert actual == expected
 
 
+def test_convert_skips_blank_spacer_row(tmp_path: Path) -> None:
+    """All-empty data rows (common in spreadsheet exports) must not fail parsing."""
+    csv = tmp_path / "ts.csv"
+    csv.write_text(
+        "User ID,Employee Name,Date,Start Time,End Time,Total Break Time,Job,Location\n"
+        "614,Akira Kotagama,2026-03-19,21:00,01:15,30,Public Bar,\n"
+        ",,,,,,,\n"
+        "614,Akira Kotagama,2026-03-20,09:00,12:00,0,Public Bar,\n"
+        "1001,Jane Smith,2026-03-18,09:00,12:00,0,Public Bar,\n"
+        "1001,Jane Smith,2026-03-18,17:00,22:00,0,Public Bar,\n",
+        encoding="utf-8",
+    )
+    expected = (FIXTURES / "expected_pay_week.xml").read_text(encoding="utf-8")
+    assert convert_file(csv, FIXTURES / "mappings") == expected
+
+
 def test_unmapped_department_fails_with_message() -> None:
     with pytest.raises(ConversionError) as ei:
         convert_file(
@@ -75,6 +91,56 @@ def test_unmapped_department_fails_with_message() -> None:
             FIXTURES / "mappings",
         )
     msg = str(ei.value)
-    assert "Row 2" in msg
-    assert "unmapped department" in msg
+    assert "first at Row 2" in msg
+    assert "Unmapped department" in msg
     assert "Unknown Job" in msg
+
+
+def test_surrogate_user_id_hr_style_headers(tmp_path: Path) -> None:
+    csv = tmp_path / "ts.csv"
+    csv.write_text(
+        "First name,Last name,Start Date,In,Out,Title,Start - location\n"
+        "Jane,Smith,2026-03-18,09:00,12:00,Public Bar,Downtown\n",
+        encoding="utf-8",
+    )
+    mappings = tmp_path / "mappings"
+    mappings.mkdir()
+    (mappings / "departments.csv").write_text("key,department_id\nPublic Bar,11\n", encoding="utf-8")
+    (mappings / "employees.csv").write_text(
+        "connecteam_user_id,time_card_no,employee_name\n"
+        "Jane Smith,WE42,Jane Smith\n",
+        encoding="utf-8",
+    )
+    xml = convert_file(csv, mappings)
+    assert "WE42" in xml
+    assert "Jane Smith" in xml
+
+
+def test_unmapped_employee_aggregated_across_rows(tmp_path: Path) -> None:
+    csv = tmp_path / "ts.csv"
+    csv.write_text(
+        "User ID,Employee Name,Date,Start Time,End Time,Total Break Time,Job,Location\n"
+        "777,X,2026-03-16,10:00,11:00,0,Public Bar,\n"
+        "777,X,2026-03-17,10:00,11:00,0,Public Bar,\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConversionError) as ei:
+        convert_file(csv, FIXTURES / "mappings")
+    msg = str(ei.value)
+    assert "'777'" in msg
+    assert "2 rows" in msg
+    assert "first at Row 2" in msg
+
+
+def test_late_first_differs_from_midpoint_when_paid_seconds_odd(tmp_path: Path) -> None:
+    csv = tmp_path / "ts.csv"
+    csv.write_text(
+        "User ID,Employee Name,Date,Start Time,End Time,Total Break Time,Job,Location\n"
+        "614,Akira Kotagama,2026-03-20,10:00,12:00:01,1,Public Bar,\n",
+        encoding="utf-8",
+    )
+    mid = convert_file(csv, FIXTURES / "mappings", break_paid_split="midpoint")
+    late = convert_file(csv, FIXTURES / "mappings", break_paid_split="late_first")
+    assert "T10:59:30" in mid
+    assert "T10:59:31" in late
+    assert mid != late

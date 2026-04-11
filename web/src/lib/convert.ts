@@ -1,4 +1,6 @@
-import { midpointBreakSegments } from "./breakSplit.js";
+import { breakPaidSegments, type BreakPaidSplit } from "./breakSplit.js";
+
+export type { BreakPaidSplit } from "./breakSplit.js";
 import { iterSourceRows } from "./csvParse.js";
 import { shiftStartEnd, ymdKey } from "./datetimeUtils.js";
 import {
@@ -13,6 +15,8 @@ import { buildTimecardsXml, type EmployeeCard, type Segment, type ShiftDay } fro
 export interface ConvertOptions {
   maxBytesPerFile?: number | null;
   maxDataRows?: number | null;
+  /** How to split paid time around an unpaid break (default midpoint). */
+  breakPaidSplit?: BreakPaidSplit;
 }
 
 function utf8ByteLength(text: string): number {
@@ -54,6 +58,40 @@ function isConversionErr(e: unknown): e is ConversionError {
   return e instanceof ConversionError;
 }
 
+function bumpAgg<T extends { count: number; firstRow: number }>(map: Map<string, T>, key: string, init: () => T): void {
+  const cur = map.get(key);
+  if (!cur) {
+    map.set(key, init());
+    return;
+  }
+  cur.count += 1;
+}
+
+function formatUnmappedEmployeeSummary(connecteamUserId: string, count: number, firstRow: number): string {
+  const rowsWord = count === 1 ? "row" : "rows";
+  return (
+    `Unmapped Connecteam user id ${JSON.stringify(connecteamUserId)}: ${count} ${rowsWord}, ` +
+    `first at Row ${firstRow} (add to mappings/employees.csv)`
+  );
+}
+
+function formatUnmappedDepartmentSummary(
+  job: string,
+  location: string,
+  count: number,
+  firstRow: number,
+): string {
+  const rowsWord = count === 1 ? "row" : "rows";
+  return (
+    `Unmapped department for job=${JSON.stringify(job)} location=${JSON.stringify(location)}: ` +
+    `${count} ${rowsWord}, first at Row ${firstRow} (add key to mappings/departments.csv)`
+  );
+}
+
+function departmentAggKey(job: string, location: string): string {
+  return JSON.stringify([job, location]);
+}
+
 /**
  * Convert Connecteam timesheet + mapping CSV texts to WageEasy TimeCards v2.3 XML string.
  * All processing is in-memory; intended for browser or Node.
@@ -66,6 +104,7 @@ export function convertFromTexts(
 ): string {
   const maxBytes = options.maxBytesPerFile ?? null;
   const maxRows = options.maxDataRows ?? null;
+  const breakPaidSplit: BreakPaidSplit = options.breakPaidSplit ?? "midpoint";
 
   ensureByteCap("departments.csv", departmentsCsvText, maxBytes);
   ensureByteCap("employees.csv", employeesCsvText, maxBytes);
@@ -81,6 +120,11 @@ export function convertFromTexts(
     { employeeName: string; timeCardNo: string; days: DayMap }
   >();
   const errors: string[] = [];
+  const unmappedEmployees = new Map<string, { count: number; firstRow: number }>();
+  const unmappedDepartments = new Map<
+    string,
+    { job: string; location: string; count: number; firstRow: number }
+  >();
 
   for (const row of rows) {
     try {
@@ -88,7 +132,7 @@ export function convertFromTexts(
       const em = employees[row.connecteamUserId]!;
       const dept = resolveDepartment(row.job, row.location, departments)!;
       const { start, end } = shiftStartEnd(row.shiftDate, row.startTime, row.endTime);
-      const segmentBounds = midpointBreakSegments(start, end, row.breakMinutes, row.rowNumber);
+      const segmentBounds = breakPaidSegments(start, end, row.breakMinutes, row.rowNumber, breakPaidSplit);
 
       const uid = row.connecteamUserId;
       if (!work.has(uid)) {
@@ -108,6 +152,23 @@ export function convertFromTexts(
         segs.push({ start: s, finish: e, departmentId: dept });
       }
     } catch (e) {
+      if (e instanceof UnmappedEmployeeError) {
+        bumpAgg(unmappedEmployees, e.connecteamUserId, () => ({
+          count: 1,
+          firstRow: e.rowNumber,
+        }));
+        continue;
+      }
+      if (e instanceof UnmappedDepartmentError) {
+        const key = departmentAggKey(e.job, e.location);
+        bumpAgg(unmappedDepartments, key, () => ({
+          job: e.job,
+          location: e.location,
+          count: 1,
+          firstRow: e.rowNumber,
+        }));
+        continue;
+      }
       if (isConversionErr(e)) {
         errors.push(e.message);
         continue;
@@ -116,8 +177,17 @@ export function convertFromTexts(
     }
   }
 
-  if (errors.length) {
-    throw new ConversionError("Conversion failed:\n" + errors.join("\n"));
+  if (unmappedEmployees.size > 0 || unmappedDepartments.size > 0 || errors.length > 0) {
+    const empLines = [...unmappedEmployees.entries()]
+      .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }))
+      .map(([id, { count, firstRow }]) => formatUnmappedEmployeeSummary(id, count, firstRow));
+    const deptLines = [...unmappedDepartments.values()]
+      .sort((a, b) => departmentAggKey(a.job, a.location).localeCompare(departmentAggKey(b.job, b.location)))
+      .map(({ job, location, count, firstRow }) =>
+        formatUnmappedDepartmentSummary(job, location, count, firstRow),
+      );
+    const allLines = [...empLines, ...deptLines, ...errors];
+    throw new ConversionError("Conversion failed:\n" + allLines.join("\n"));
   }
 
   const cards: EmployeeCard[] = [];

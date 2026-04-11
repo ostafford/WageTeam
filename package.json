@@ -7,6 +7,7 @@
     "dev": "npm run dev --prefix web",
     "build:web": "npm run build --prefix web",
     "test:web": "npm run test --prefix web",
+    "generate:fixture-xlsx": "npm run generate:fixture-xlsx --prefix web",
     "spellcheck": "npx --yes cspell@8 --no-progress lint \"README.md\" \"mappings/README.md\" \"src/**/*.py\" \"web/src/**/*.ts\" \"tests/**/*.py\" --config cspell.json"
   }
 }

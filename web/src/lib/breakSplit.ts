@@ -1,10 +1,18 @@
 import { RowParseError } from "./errors.js";
 
-export function midpointBreakSegments(
+/** How to allocate paid seconds between the two segments around an unpaid break gap. */
+export type BreakPaidSplit = "midpoint" | "late_first";
+
+/**
+ * Split [startDt, endDt] into one or two paid segments separated by breakMinutes unpaid gap.
+ * When breakMinutes is 0, returns a single segment.
+ */
+export function breakPaidSegments(
   startDt: Date,
   endDt: Date,
   breakMinutes: number,
   rowNumber: number,
+  paidSplit: BreakPaidSplit = "midpoint",
 ): [Date, Date][] {
   if (breakMinutes < 0) {
     throw new RowParseError(rowNumber, "negative break minutes");
@@ -33,7 +41,8 @@ export function midpointBreakSegments(
   }
 
   const paidSec = Math.floor(paidMs / 1000);
-  const paidSec1 = Math.floor(paidSec / 2);
+  const paidSec1 =
+    paidSplit === "late_first" ? Math.ceil(paidSec / 2) : Math.floor(paidSec / 2);
   const paidSec2 = paidSec - paidSec1;
 
   const finish1 = new Date(startDt.getTime() + paidSec1 * 1000);

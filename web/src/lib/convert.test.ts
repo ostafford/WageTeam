@@ -1,3 +1,4 @@
+import ExcelJS from "exceljs";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -5,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { convertFromTexts } from "./convert.js";
 import { ConversionError } from "./errors.js";
 import { sanitizeXml10Text } from "./xmlBuild.js";
+import { escapeCsvField, xlsxTimesheetBufferToCsvText } from "./xlsxToCsv.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(__dirname, "..", "..", "..");
@@ -33,9 +35,27 @@ describe("convertFromTexts", () => {
       convertFromTexts(csv, dept, emp);
     } catch (e) {
       const msg = e instanceof Error ? e.message : "";
-      expect(msg).toContain("Row 2");
-      expect(msg).toContain("unmapped department");
+      expect(msg).toContain("first at Row 2");
+      expect(msg).toContain("Unmapped department");
       expect(msg).toContain("Unknown Job");
+    }
+  });
+
+  it("aggregates repeated unmapped Connecteam user ids into one line", () => {
+    const csv =
+      "User ID,Employee Name,Date,Start Time,End Time,Total Break Time,Job,Location\n" +
+      "999,Nobody,2026-01-01,09:00,10:00,0,Public Bar,\n" +
+      "999,Nobody,2026-01-02,09:00,10:00,0,Public Bar,\n";
+    const dept = readFixture(join("mappings", "departments.csv"));
+    const emp = readFixture(join("mappings", "employees.csv"));
+    try {
+      convertFromTexts(csv, dept, emp);
+      expect.fail("expected ConversionError");
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "";
+      expect(msg.split("\n").filter((line) => line.includes('"999"'))).toHaveLength(1);
+      expect(msg).toContain("2 rows");
+      expect(msg).toContain("first at Row 2");
     }
   });
 
@@ -51,6 +71,99 @@ describe("convertFromTexts", () => {
     const dept = readFixture(join("mappings", "departments.csv"));
     const emp = readFixture(join("mappings", "employees.csv"));
     expect(() => convertFromTexts(csv, dept, emp, { maxBytesPerFile: 100 })).toThrow(ConversionError);
+  });
+
+  it("converts HR-style timesheet without User ID using name as timesheet key", () => {
+    const csv =
+      "First name,Last name,Start Date,In,Out,Title,Start - location\n" +
+      "Jane,Smith,2026-03-18,09:00,12:00,Public Bar,Downtown\n";
+    const dept = "key,department_id\nPublic Bar,11\n";
+    const emp =
+      "connecteam_user_id,time_card_no,employee_name\n" + "Jane Smith,WE42,Jane Smith\n";
+    const xml = convertFromTexts(csv, dept, emp);
+    expect(xml).toContain("<TimeCardNo>WE42</TimeCardNo>");
+    expect(xml).toContain("<EmployeeName>Jane Smith</EmployeeName>");
+  });
+
+  it("handles XLSX with a preamble title row before headers (overview-style)", async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("Overview");
+    ws.addRow(["Timeclock shift report overview 2026-03-30 — 2026-04-12"]);
+    ws.addRow([
+      "User ID",
+      "Employee Name",
+      "Date",
+      "Start Time",
+      "End Time",
+      "Total Break Time",
+      "Job",
+      "Location",
+    ]);
+    ws.addRow(["614", "Akira Kotagama", "2026-03-19", "21:00", "01:15", "30", "Public Bar", ""]);
+    ws.addRow(["614", "Akira Kotagama", "2026-03-20", "09:00", "12:00", "0", "Public Bar", ""]);
+    ws.addRow(["1001", "Jane Smith", "2026-03-18", "09:00", "12:00", "0", "Public Bar", ""]);
+    ws.addRow(["1001", "Jane Smith", "2026-03-18", "17:00", "22:00", "0", "Public Bar", ""]);
+    const raw = await wb.xlsx.writeBuffer();
+    const u8 = new Uint8Array(raw as unknown as Uint8Array);
+    const buf = u8.slice().buffer;
+    const csvFromXlsx = await xlsxTimesheetBufferToCsvText(buf);
+    const dept = readFixture(join("mappings", "departments.csv"));
+    const emp = readFixture(join("mappings", "employees.csv"));
+    const expected = readFixture("expected_pay_week.xml");
+    const actual = convertFromTexts(csvFromXlsx, dept, emp);
+    expect(actual).toBe(expected);
+  });
+
+  it("breakPaidSplit late_first changes segment boundaries when paid seconds are odd", () => {
+    const csv =
+      "User ID,Employee Name,Date,Start Time,End Time,Total Break Time,Job,Location\n" +
+      "614,Akira Kotagama,2026-03-20,10:00,12:00:01,1,Public Bar,\n";
+    const dept = readFixture(join("mappings", "departments.csv"));
+    const emp = readFixture(join("mappings", "employees.csv"));
+    const mid = convertFromTexts(csv, dept, emp, { breakPaidSplit: "midpoint" });
+    const late = convertFromTexts(csv, dept, emp, { breakPaidSplit: "late_first" });
+    expect(mid).toContain("T10:59:30");
+    expect(mid).toContain("T11:00:30");
+    expect(late).toContain("T10:59:31");
+    expect(late).toContain("T11:00:31");
+    expect(mid).not.toBe(late);
+  });
+
+  it("matches Python golden XML when timesheet is XLSX (first sheet)", async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("Timesheet");
+    ws.addRow([
+      "User ID",
+      "Employee Name",
+      "Date",
+      "Start Time",
+      "End Time",
+      "Total Break Time",
+      "Job",
+      "Location",
+    ]);
+    ws.addRow(["614", "Akira Kotagama", "2026-03-19", "21:00", "01:15", "30", "Public Bar", ""]);
+    ws.addRow(["614", "Akira Kotagama", "2026-03-20", "09:00", "12:00", "0", "Public Bar", ""]);
+    ws.addRow(["1001", "Jane Smith", "2026-03-18", "09:00", "12:00", "0", "Public Bar", ""]);
+    ws.addRow(["1001", "Jane Smith", "2026-03-18", "17:00", "22:00", "0", "Public Bar", ""]);
+    const raw = await wb.xlsx.writeBuffer();
+    const u8 = new Uint8Array(raw as unknown as Uint8Array);
+    const buf = u8.slice().buffer;
+    const csvFromXlsx = await xlsxTimesheetBufferToCsvText(buf);
+    const dept = readFixture(join("mappings", "departments.csv"));
+    const emp = readFixture(join("mappings", "employees.csv"));
+    const expected = readFixture("expected_pay_week.xml");
+    const actual = convertFromTexts(csvFromXlsx, dept, emp);
+    expect(actual).toBe(expected);
+  });
+});
+
+describe("xlsxToCsv helpers", () => {
+  it("escapeCsvField quotes fields with special characters", () => {
+    expect(escapeCsvField("plain")).toBe("plain");
+    expect(escapeCsvField('say "hi"')).toBe('"say ""hi"""');
+    expect(escapeCsvField("a,b")).toBe('"a,b"');
+    expect(escapeCsvField("x\ny")).toBe('"x\ny"');
   });
 });
 
