@@ -144,3 +144,28 @@ def test_late_first_differs_from_midpoint_when_paid_seconds_odd(tmp_path: Path) 
     assert "T10:59:30" in mid
     assert "T10:59:31" in late
     assert mid != late
+
+
+def test_employee_name_mismatch_one_line_per_row_like_browser(tmp_path: Path) -> None:
+    """When employees.csv sets employee_name, each mismatch row is reported (aggregated ConversionError)."""
+    mdir = tmp_path / "mappings"
+    mdir.mkdir()
+    (mdir / "departments.csv").write_text(
+        (FIXTURES / "mappings" / "departments.csv").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    (mdir / "employees.csv").write_text(
+        "connecteam_user_id,time_card_no,employee_name\n"
+        "614,614,Ledger Name Only\n"
+        "1001,1001,Jane Smith\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConversionError) as ei:
+        convert_file(FIXTURES / "pay_week_sample.csv", mdir)
+    msg = str(ei.value)
+    assert "Conversion failed" in msg
+    assert msg.count("employee_name mismatch") == 2
+    assert "Row 2:" in msg
+    assert "Row 3:" in msg
+    assert "Ledger Name Only" in msg
+    assert "Akira Kotagama" in msg

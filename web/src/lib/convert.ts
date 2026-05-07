@@ -1,7 +1,7 @@
 import { breakPaidSegments, type BreakPaidSplit } from "./breakSplit.js";
 
 export type { BreakPaidSplit } from "./breakSplit.js";
-import { iterSourceRows } from "./csvParse.js";
+import { iterSourceRows, type IterSourceRowsOptions } from "./csvParse.js";
 import { shiftStartEnd, ymdKey } from "./datetimeUtils.js";
 import {
   ConversionError,
@@ -17,6 +17,8 @@ export interface ConvertOptions {
   maxDataRows?: number | null;
   /** How to split paid time around an unpaid break (default midpoint). */
   breakPaidSplit?: BreakPaidSplit;
+  /** Optional Connecteam column map overrides or full map (see {@link iterSourceRows}). */
+  timesheetParse?: IterSourceRowsOptions;
 }
 
 function utf8ByteLength(text: string): number {
@@ -112,7 +114,7 @@ export function convertFromTexts(
 
   const departments = loadDepartments(departmentsCsvText, "departments.csv");
   const employees = loadEmployees(employeesCsvText, "employees.csv");
-  const rows = iterSourceRows(inputCsvText, maxRows);
+  const rows = iterSourceRows(inputCsvText, maxRows, options.timesheetParse);
 
   type DayMap = Map<string, Segment[]>;
   const work = new Map<

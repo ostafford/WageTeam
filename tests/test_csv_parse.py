@@ -88,6 +88,18 @@ def test_parses_js_style_datetime_in_date_column(tmp_path: Path) -> None:
     assert rows[0].shift_date.isoformat() == "2026-04-12"
 
 
+def test_column_map_non_aliased_location_header(tmp_path: Path) -> None:
+    csv = tmp_path / "ts.csv"
+    csv.write_text(
+        "User ID,Employee Name,Date,Start Time,End Time,Total Break Time,Job,Site Name\n"
+        "614,Akira Kotagama,2026-01-01,09:00,10:00,0,Public Bar,Downtown\n",
+        encoding="utf-8",
+    )
+    rows = iter_source_rows(csv, column_map={"location": "Site Name"})
+    assert len(rows) == 1
+    assert rows[0].location == "Downtown"
+
+
 def test_empty_date_partial_times_errors(tmp_path: Path) -> None:
     csv = tmp_path / "ts.csv"
     csv.write_text(

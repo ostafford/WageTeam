@@ -82,9 +82,56 @@ Stakeholders sometimes ask for “99% accurate” conversion. That phrase is amb
 | **Worked hours (totals)** | For each source row, segment lengths sum to **clock wall minus unpaid break minutes** (when break is valid). `<TotalHours>` per employee matches the sum of all that employee’s segments. | Spot-check a few employees against Connecteam totals for the same pay window. |
 | **Payroll dollars / awards** | **Not** modeled here. WageEasy applies tax, super, award interpretation, rounding, and costing after import ([Access WageEasy](https://www.theaccessgroup.com/en-au/products/wageeasy/)). | Reconcile pays in WageEasy; treat this tool as **time card transport + mapping**, not payroll calculation. |
 
-**Automated checks in this repo:** `pytest` and `npm run test:web` cover parsing, mapping failures, overnight shifts, break handling, and golden XML for the sample pay week ([`tests/fixtures/pay_week_sample.csv`](tests/fixtures/pay_week_sample.csv)). They do **not** certify WageEasy’s internal rules or Connecteam export quirks for every customer.
+**Automated checks in this repo:** `pytest` and `npm run test:web` cover parsing, mapping failures, overnight shifts, break handling, `employee_name` mismatch (one error line per affected row), and golden XML for the sample pay week ([`tests/fixtures/pay_week_sample.csv`](tests/fixtures/pay_week_sample.csv)). They do **not** certify WageEasy’s internal rules or Connecteam export quirks for every customer.
 
 **Recommended acceptance process:** (1) run conversion on a real export in a test WageEasy company, (2) confirm import success and spot-check hours, (3) document any export-specific column quirks for your org.
+
+### Python CLI vs browser regression parity
+
+Use this table when arguing “consistency” across surfaces. **Golden XML** means the output must match [`tests/fixtures/expected_pay_week.xml`](tests/fixtures/expected_pay_week.xml) byte-for-byte for the same inputs.
+
+| Scenario | Python CLI (`connecteam-to-wageeasy`) | Browser (`web/`) |
+|----------|----------------------------------------|------------------|
+| Connecteam **CSV** → WTC XML | Yes | Yes (same rules; Vitest golden match) |
+| Connecteam **XLSX** (first sheet, preamble row) | No (export CSV or use browser) | Yes ([`web/src/lib/convert.test.ts`](web/src/lib/convert.test.ts)) |
+| Unmapped employee / department aggregation | Yes | Yes |
+| `employee_name` in `employees.csv` must match export | Yes (errors collected into one `ConversionError`) | Yes (same) |
+| `--max-bytes-per-file` / `--max-data-rows` | Yes | Optional in API; UI may not expose all limits |
+| WTC / XML → CSV (inverse) | No | Best-effort only ([`web/src/lib/wtcXmlToCsv.ts`](web/src/lib/wtcXmlToCsv.ts)); separate from payroll XML export |
+
+**Known gap:** There is no automated check that a **live** `convertWorker` Web Worker run differs from `convertFromTexts`; the worker is a thin wrapper. Risk is considered low.
+
+### WageEasy UAT checklist (time cards + payroll)
+
+Use a **non-production** WageEasy company. Record: WageEasy build or version, import screen used, pay run id (if any), and the WageTeam commit or release tag.
+
+1. **Import gate**  
+   - Generate `.wtc` / `.xml` from a real Connecteam export for one pay window.  
+   - Import into WageEasy; capture any warnings or rejected rows.  
+   - Pass: file imports without structural errors; time cards appear for expected employees.
+
+2. **Worked hours spot-check**  
+   - Pick **N** employees (for example 10% of headcount or a minimum of 5), including at least one overnight shift and one row with unpaid break if your data has them.  
+   - For each, compare total worked time for the window in Connecteam vs sum of imported segments / time card total in WageEasy.  
+   - Pass: totals match within your agreed tolerance (remember break placement is a model, not clocked break times; see Behaviour).
+
+3. **Payroll reconciliation (WageEasy is source of truth)**  
+   - Run pay (or preview) in UAT for the same window.  
+   - Reconcile gross, allowances, penalties, and costing **in WageEasy**; WageTeam does not compute awards, tax, super, or rounding.  
+   - Pass: stakeholders sign off that differences (if any) are explained by payroll rules, not missing time segments.
+
+4. **Export quirks log (org-specific)**  
+   - Note any Connecteam column rename, locale date, extra title rows, or non-standard break columns.  
+   - Update mappings or parser options if needed, and add a **private** regression file to your corpus process below (do not commit PII).
+
+### Optional private regression corpus (“numeric coverage”)
+
+If you need a **quantified** regression rate (for example “99% of rows match approved output”), maintain a **private** set of anonymized exports outside this repo:
+
+1. **Corpus:** Redacted CSV and XLSX files representing each layout you care about (merged dates, 12h times, HR-style headers, etc.).  
+2. **Approval:** For each file, store an approved golden `.wtc` / `.xml` (or a signed hash) produced once by a trusted run.  
+3. **Automation:** A script in your internal tooling runs WageTeam (CLI and/or headless browser) over the corpus and diffs output; the metric is `(rows or files passing) / (total)`.  
+4. **Governance:** Rotate the corpus when Connecteam or WageEasy changes export or import behaviour.
 
 ### GitHub Pages
 

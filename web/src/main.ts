@@ -4,20 +4,16 @@ import {
   mergeDepartmentsMappings,
   mergeEmployeesMappings,
   type AuditMappingsResult,
-  type DepartmentMappingAddition,
 } from "./lib/auditMappings.js";
 import { DEFAULT_DEPARTMENTS_CSV, DEFAULT_EMPLOYEES_CSV } from "./defaultMappings.js";
 import { convertFromTexts } from "./lib/convert.js";
 import { loadDepartments, loadEmployees } from "./lib/mappings.js";
+import { openMappingWizard } from "./lib/mappingWizardUi.js";
 import { isWtcOrXmlTimecardsFile, wtcXmlToCsv } from "./lib/wtcXmlToCsv.js";
 import { isXlsxTimesheetFile, xlsxTimesheetBufferToCsvText } from "./lib/xlsxToCsv.js";
+import { wireOnboardingWizard } from "./wizard/onboardingWizard.js";
 
 type OkAudit = Extract<AuditMappingsResult, { ok: true }>;
-
-interface WizardResult {
-  employees: Record<string, string>;
-  departments: DepartmentMappingAddition[];
-}
 
 const THEME_STORAGE_KEY = "wageteam-theme";
 type ThemeChoice = "light" | "dark" | "system";
@@ -56,30 +52,44 @@ app.innerHTML = `
   </header>
   <p class="note">
     Files are read <strong>only in your browser</strong> (nothing is uploaded).
-    <strong>CSV or XLSX</strong> (Connecteam-style timesheet; XLSX uses the first worksheet) converts to <strong>.wtc</strong>.
-    The app <strong>audits</strong> your file against mapping rules; if anything is missing, you are prompted to enter WageEasy time card numbers and department ids before download.
-    <strong>.wtc or .xml</strong> (WageEasy TimeCards v2.3) exports a best-effort <strong>.csv</strong> (one row per shift segment; breaks are not recovered).
-    For scripted runs or CI, the <strong>Python CLI</strong> with <code>--mappings</code> is equivalent.
+    Use the <strong>guided wizard</strong> to upload a Wage Easy template plus a Connecteam timesheet, map columns, then download <strong>.wtc</strong> or <strong>.xml</strong>.
+    <strong>.wtc / .xml</strong> alone still exports a best-effort <strong>.csv</strong> via quick convert below.
   </p>
-  <form id="form">
-    <fieldset>
-      <legend>Timesheet</legend>
-      <label for="file">Timesheet (CSV / XLSX) or WageEasy export (.wtc / .xml)</label>
-      <input type="file" id="file" accept=".csv,.xlsx,.wtc,.xml,text/csv,text/plain,application/xml,text/xml,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required />
-    </fieldset>
-    <fieldset>
-      <legend>Break placement</legend>
-      <p class="fieldset-help">
-        When &quot;Total Break Time&quot; splits a shift, this controls how paid time is split around unpaid break minutes.
-      </p>
-      <label for="breakPaidSplit">Split mode</label>
-      <select id="breakPaidSplit" aria-label="How paid time is split around unpaid break minutes">
-        <option value="midpoint" selected>Midpoint (default)</option>
-        <option value="late_first">Later gap (longer first paid block when paid seconds are odd)</option>
-      </select>
-    </fieldset>
-    <button type="submit" id="submitBtn">Convert and download</button>
-  </form>
+  <section class="guided-wizard" aria-labelledby="wizHeading">
+    <h2 id="wizHeading" class="wiz-main-title">Guided: template + timesheet</h2>
+    <p class="wiz-step-label" id="wizStepLabel">Step 1 of 6</p>
+    <div id="wizPanel" class="wiz-panel"></div>
+    <div class="wiz-nav">
+      <button type="button" id="wizPrev" class="wiz-nav-btn">Back</button>
+      <button type="button" id="wizNext" class="wiz-nav-btn wiz-nav-btn--primary">Next</button>
+    </div>
+  </section>
+  <details class="legacy-quick" id="legacyQuick">
+    <summary>Single-file quick convert</summary>
+    <p class="fieldset-help">
+      <strong>CSV or XLSX</strong> (Connecteam-style) converts to <strong>.wtc</strong> using bundled mappings.
+      <strong>.wtc or .xml</strong> (WageEasy TimeCards v2.3) exports <strong>.csv</strong>.
+    </p>
+    <form id="form">
+      <fieldset>
+        <legend>Timesheet</legend>
+        <label for="file">Timesheet (CSV / XLSX) or WageEasy export (.wtc / .xml)</label>
+        <input type="file" id="file" accept=".csv,.xlsx,.wtc,.xml,text/csv,text/plain,application/xml,text/xml,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required />
+      </fieldset>
+      <fieldset>
+        <legend>Break placement</legend>
+        <p class="fieldset-help">
+          When &quot;Total Break Time&quot; splits a shift, this controls how paid time is split around unpaid break minutes.
+        </p>
+        <label for="breakPaidSplit">Split mode</label>
+        <select id="breakPaidSplit" aria-label="How paid time is split around unpaid break minutes">
+          <option value="midpoint" selected>Midpoint (default)</option>
+          <option value="late_first">Later gap (longer first paid block when paid seconds are odd)</option>
+        </select>
+      </fieldset>
+      <button type="submit" id="submitBtn">Convert and download</button>
+    </form>
+  </details>
   <dialog id="mappingDialog" class="mapping-dialog" aria-labelledby="mappingDialogTitle" aria-modal="true">
     <div class="mapping-dialog-scroll">
       <h2 id="mappingDialogTitle">Finish mappings</h2>
@@ -131,10 +141,6 @@ function downloadBlob(blob: Blob, filename: string): void {
 
 type SaveMode = "filePicker" | "anchor";
 
-/**
- * Prefer File System Access API save dialog when available so the write completes before we continue.
- * Falls back to &lt;a download&gt; when unsupported or on unexpected errors.
- */
 async function saveBlob(blob: Blob, filename: string): Promise<SaveMode> {
   const w = window as Window & {
     showSaveFilePicker?: (options?: {
@@ -146,12 +152,14 @@ async function saveBlob(blob: Blob, filename: string): Promise<SaveMode> {
     downloadBlob(blob, filename);
     return "anchor";
   }
-  const ext = filename.toLowerCase().endsWith(".csv") ? ".csv" : ".wtc";
+  const lower = filename.toLowerCase();
+  const ext = lower.endsWith(".csv") ? ".csv" : lower.endsWith(".xml") ? ".xml" : ".wtc";
   const mime = ext === ".csv" ? "text/csv" : "application/xml";
+  const desc = ext === ".csv" ? "CSV file" : ext === ".xml" ? "XML file" : "WTC file";
   try {
     const handle = await w.showSaveFilePicker!({
       suggestedName: filename,
-      types: [{ description: ext === ".csv" ? "CSV file" : "WTC file", accept: { [mime]: [ext] } }],
+      types: [{ description: desc, accept: { [mime]: [ext] } }],
     });
     const writable = await handle.createWritable();
     await writable.write(await blob.arrayBuffer());
@@ -230,205 +238,16 @@ function showSuccessPanel(
   okEl.hidden = false;
 }
 
-function buildMappingWizardTables(audit: OkAudit, container: HTMLElement): void {
-  container.replaceChildren();
-  if (audit.unmappedEmployees.length > 0) {
-    const sec = document.createElement("section");
-    sec.className = "wizard-section";
-    const h = document.createElement("h3");
-    h.textContent = "Employees";
-    sec.appendChild(h);
-    const table = document.createElement("table");
-    table.className = "wizard-table";
-    const thead = document.createElement("thead");
-    const hr = document.createElement("tr");
-    for (const label of ["Timesheet key", "Name in file", "WageEasy time card no."]) {
-      const th = document.createElement("th");
-      th.scope = "col";
-      th.textContent = label;
-      hr.appendChild(th);
-    }
-    thead.appendChild(hr);
-    table.appendChild(thead);
-    const tb = document.createElement("tbody");
-    for (const row of audit.unmappedEmployees) {
-      const tr = document.createElement("tr");
-      const tdId = document.createElement("td");
-      tdId.textContent = row.connecteamUserId;
-      const tdName = document.createElement("td");
-      tdName.textContent = row.displayName;
-      const tdIn = document.createElement("td");
-      const input = document.createElement("input");
-      input.type = "text";
-      input.required = true;
-      input.autocomplete = "off";
-      input.className = "wizard-emp-tcn";
-      input.dataset.userId = row.connecteamUserId;
-      input.setAttribute(
-        "aria-label",
-        `WageEasy time card number for timesheet key ${row.connecteamUserId}`,
-      );
-      tdIn.appendChild(input);
-      tr.append(tdId, tdName, tdIn);
-      tb.appendChild(tr);
-    }
-    table.appendChild(tb);
-    sec.appendChild(table);
-    container.appendChild(sec);
-  }
-  if (audit.unmappedDepartments.length > 0) {
-    const sec = document.createElement("section");
-    sec.className = "wizard-section";
-    const h = document.createElement("h3");
-    h.textContent = "Departments";
-    sec.appendChild(h);
-    const table = document.createElement("table");
-    table.className = "wizard-table";
-    const thead = document.createElement("thead");
-    const hr = document.createElement("tr");
-    for (const label of ["Job (from file)", "Location (from file)", "CSV key", "Department id"]) {
-      const th = document.createElement("th");
-      th.scope = "col";
-      th.textContent = label;
-      hr.appendChild(th);
-    }
-    thead.appendChild(hr);
-    table.appendChild(thead);
-    const tb = document.createElement("tbody");
-    for (const row of audit.unmappedDepartments) {
-      const tr = document.createElement("tr");
-      tr.className = "wizard-dept-row";
-      const tdJob = document.createElement("td");
-      tdJob.textContent = row.job;
-      const tdLoc = document.createElement("td");
-      tdLoc.textContent = row.location;
-      const tdKey = document.createElement("td");
-      const keyInput = document.createElement("input");
-      keyInput.type = "text";
-      keyInput.required = true;
-      keyInput.className = "wizard-dept-key";
-      keyInput.value = row.suggestedKey;
-      keyInput.title =
-        "Must match the Job or Location text from the export (after trim). Default follows Job-first lookup.";
-      keyInput.setAttribute("aria-label", `Department CSV key for job ${row.job} / location ${row.location}`);
-      tdKey.appendChild(keyInput);
-      const tdId = document.createElement("td");
-      const idInput = document.createElement("input");
-      idInput.type = "text";
-      idInput.required = true;
-      idInput.className = "wizard-dept-id";
-      idInput.autocomplete = "off";
-      idInput.setAttribute("aria-label", `WageEasy department id for key ${row.suggestedKey}`);
-      tdId.appendChild(idInput);
-      tr.append(tdJob, tdLoc, tdKey, tdId);
-      tb.appendChild(tr);
-    }
-    table.appendChild(tb);
-    sec.appendChild(table);
-    container.appendChild(sec);
-  }
-}
-
-function openMappingWizard(audit: OkAudit): Promise<WizardResult | null> {
-  const dialog = document.querySelector<HTMLDialogElement>("#mappingDialog")!;
-  const blurb = document.querySelector<HTMLParagraphElement>("#mappingDialogBlurb")!;
-  const tables = document.querySelector<HTMLDivElement>("#mappingDialogTables")!;
-  const validation = document.querySelector<HTMLParagraphElement>("#wizardValidation")!;
-  const cancelBtn = document.querySelector<HTMLButtonElement>("#mappingDialogCancel")!;
-  const continueBtn = document.querySelector<HTMLButtonElement>("#mappingDialogContinue")!;
-
-  const nEmp = audit.unmappedEmployees.length;
-  const nDept = audit.unmappedDepartments.length;
-  const parts: string[] = [];
-  parts.push(
-    `This timesheet needs ${nEmp} employee mapping${nEmp === 1 ? "" : "s"} and ${nDept} department mapping${nDept === 1 ? "" : "s"}. Fill every field, then Continue.`,
-  );
-  if (nEmp > 0) {
-    parts.push(
-      "For employees: the first column is the timesheet key (Connecteam user id when present, or the full name when the file had no User ID column). Enter the WageEasy time card number for each person so the output matches payroll.",
-    );
-  }
-  blurb.textContent = parts.join(" ");
-
-  buildMappingWizardTables(audit, tables);
-  validation.hidden = true;
-  validation.textContent = "";
-
-  return new Promise((resolve) => {
-    let settled = false;
-
-    function finish(v: WizardResult | null): void {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      cancelBtn.removeEventListener("click", onCancel);
-      continueBtn.removeEventListener("click", onContinue);
-      dialog.removeEventListener("close", onDialogClose);
-      resolve(v);
-    }
-
-    function onDialogClose(): void {
-      finish(null);
-    }
-
-    function onCancel(): void {
-      dialog.close();
-    }
-
-    function onContinue(): void {
-      validation.hidden = true;
-      validation.textContent = "";
-
-      const employees: Record<string, string> = {};
-      for (const inp of tables.querySelectorAll<HTMLInputElement>("input.wizard-emp-tcn")) {
-        const uid = inp.dataset.userId ?? "";
-        const v = inp.value.trim();
-        if (!uid || !v) {
-          validation.textContent = "Please fill every WageEasy time card number.";
-          validation.hidden = false;
-          inp.focus();
-          return;
-        }
-        employees[uid] = v;
-      }
-
-      const departments: DepartmentMappingAddition[] = [];
-      for (const tr of tables.querySelectorAll<HTMLTableRowElement>("tr.wizard-dept-row")) {
-        const keyIn = tr.querySelector<HTMLInputElement>("input.wizard-dept-key");
-        const idIn = tr.querySelector<HTMLInputElement>("input.wizard-dept-id");
-        const key = keyIn?.value.trim() ?? "";
-        const depId = idIn?.value.trim() ?? "";
-        if (!key || !depId) {
-          validation.textContent = "Please fill every department CSV key and department id.";
-          validation.hidden = false;
-          (key ? idIn : keyIn)?.focus();
-          return;
-        }
-        departments.push({ key, departmentId: depId });
-      }
-
-      finish({ employees, departments });
-      dialog.close();
-    }
-
-    cancelBtn.addEventListener("click", onCancel);
-    continueBtn.addEventListener("click", onContinue);
-    dialog.addEventListener("close", onDialogClose);
-    dialog.showModal();
-    tables.querySelector<HTMLInputElement>("input.wizard-emp-tcn, input.wizard-dept-key, input.wizard-dept-id")?.focus();
-  });
-}
-
-const form = app.querySelector<HTMLFormElement>("#form")!;
 const errEl = app.querySelector<HTMLDivElement>("#errors")!;
 const okEl = app.querySelector<HTMLDivElement>("#success")!;
 const themeSelect = app.querySelector<HTMLSelectElement>("#themeSelect")!;
+const form = app.querySelector<HTMLFormElement>("#form")!;
 const submitBtn = app.querySelector<HTMLButtonElement>("#submitBtn")!;
 const fileInput = app.querySelector<HTMLInputElement>("#file")!;
 const breakPaidSplitSelect = app.querySelector<HTMLSelectElement>("#breakPaidSplit")!;
 const loadingPanel = app.querySelector<HTMLDivElement>("#loadingPanel")!;
 const loadingText = app.querySelector<HTMLParagraphElement>("#loadingText")!;
+const mappingDialog = app.querySelector<HTMLDialogElement>("#mappingDialog")!;
 
 function setFormBusy(busy: boolean): void {
   form.setAttribute("aria-busy", busy ? "true" : "false");
@@ -448,6 +267,28 @@ themeSelect.addEventListener("change", () => {
   if (v === "light" || v === "dark" || v === "system") {
     applyTheme(v);
   }
+});
+
+wireOnboardingWizard({
+  panel: app.querySelector<HTMLDivElement>("#wizPanel")!,
+  stepLabel: app.querySelector<HTMLParagraphElement>("#wizStepLabel")!,
+  prevBtn: app.querySelector<HTMLButtonElement>("#wizPrev")!,
+  nextBtn: app.querySelector<HTMLButtonElement>("#wizNext")!,
+  errEl,
+  loadingPanel,
+  loadingText,
+  loadingProgress: app.querySelector<HTMLProgressElement>("#loadingProgress")!,
+  mappingDialog,
+  breakPaidSplitSelect,
+  saveBlob,
+  onTimesheetConverted: (filename, saveMode, merged) => {
+    okEl.replaceChildren();
+    okEl.hidden = true;
+    showSuccessPanel(filename, saveMode, {
+      mergedDepartmentsCsv: merged.dept,
+      mergedEmployeesCsv: merged.emp,
+    });
+  },
 });
 
 form.addEventListener("submit", async (ev) => {
@@ -500,7 +341,7 @@ form.addEventListener("submit", async (ev) => {
     let finalEmpCsv = empCsv;
     if (audit.unmappedEmployees.length > 0 || audit.unmappedDepartments.length > 0) {
       setLoading(false);
-      const wizard = await openMappingWizard(audit);
+      const wizard = await openMappingWizard(audit as OkAudit, mappingDialog);
       if (wizard === null) {
         return;
       }

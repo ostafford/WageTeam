@@ -37,7 +37,13 @@ function normalizeHeader(h: string): string {
     .join(" ");
 }
 
-function buildHeaderMap(fieldnames: (string | undefined)[]): Record<string, string> {
+/** Canonical logical field → exact CSV column header string from the file. */
+export type TimesheetHeaderMap = Record<string, string>;
+
+/**
+ * Infer canonical → column header from header row cells using {@link COLUMN_ALIASES}.
+ */
+export function buildHeaderMapFromFieldnames(fieldnames: (string | undefined)[]): TimesheetHeaderMap {
   const inv: Record<string, string> = {};
   for (const raw of fieldnames) {
     if (raw === undefined || raw === null) {
@@ -46,7 +52,7 @@ function buildHeaderMap(fieldnames: (string | undefined)[]): Record<string, stri
     const n = normalizeHeader(raw);
     inv[n] = raw;
   }
-  const result: Record<string, string> = {};
+  const result: TimesheetHeaderMap = {};
   for (const [canonical, aliases] of Object.entries(COLUMN_ALIASES)) {
     for (const alias of aliases) {
       if (alias in inv) {
@@ -56,6 +62,109 @@ function buildHeaderMap(fieldnames: (string | undefined)[]): Record<string, stri
     }
   }
   return result;
+}
+
+function headerStringExistsInFieldnames(h: string, fieldnames: (string | undefined)[]): boolean {
+  for (const raw of fieldnames) {
+    if (raw !== undefined && raw !== null && raw === h) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Start from auto-detected map and overlay user picks (exact header strings must exist in the file).
+ */
+export function mergeHeaderMapWithOverrides(
+  auto: TimesheetHeaderMap,
+  overrides: Partial<TimesheetHeaderMap> | undefined,
+  fieldnames: (string | undefined)[],
+): TimesheetHeaderMap {
+  if (!overrides) {
+    return { ...auto };
+  }
+  const out = { ...auto };
+  for (const [canonical, headerLabel] of Object.entries(overrides)) {
+    if (!headerLabel || !headerLabel.trim()) {
+      continue;
+    }
+    const h = headerLabel.trim();
+    if (headerStringExistsInFieldnames(h, fieldnames)) {
+      out[canonical] = h;
+    }
+  }
+  return out;
+}
+
+/**
+ * Build a header map from explicit UI choices (guided wizard). Omits optional keys when unset.
+ * Use with {@link iterSourceRows} `options.headerMap`.
+ */
+export function buildExplicitTimesheetHeaderMap(opts: {
+  fieldnames: string[];
+  shift_date: string;
+  start_time: string;
+  end_time: string;
+  nameMode: "single" | "composite";
+  employee_name?: string;
+  first_name?: string;
+  last_name?: string;
+  user_id?: string;
+  break_minutes?: string;
+  job?: string;
+  location?: string;
+}): TimesheetHeaderMap {
+  const m: TimesheetHeaderMap = {};
+  const set = (k: string, v: string | undefined) => {
+    if (v && v.trim() && headerStringExistsInFieldnames(v.trim(), opts.fieldnames)) {
+      m[k] = v.trim();
+    }
+  };
+  set("shift_date", opts.shift_date);
+  set("start_time", opts.start_time);
+  set("end_time", opts.end_time);
+  if (opts.nameMode === "single") {
+    set("employee_name", opts.employee_name);
+  } else {
+    set("first_name", opts.first_name);
+    set("last_name", opts.last_name);
+  }
+  set("user_id", opts.user_id);
+  set("break_minutes", opts.break_minutes);
+  set("job", opts.job);
+  set("location", opts.location);
+  return m;
+}
+
+/** Validate a resolved header map; returns human-readable errors (empty if ok). */
+export function validateTimesheetHeaderMap(
+  headerMap: TimesheetHeaderMap,
+  fieldnames?: string[],
+): string[] {
+  const errs: string[] = [];
+  const hasName =
+    Boolean(headerMap["employee_name"]) ||
+    (Boolean(headerMap["first_name"]) && Boolean(headerMap["last_name"]));
+  for (const req of ["shift_date", "start_time", "end_time"] as const) {
+    if (!headerMap[req]) {
+      errs.push(`missing required field mapping: ${req}`);
+    }
+  }
+  if (!hasName) {
+    errs.push("missing employee name: map employee_name or both first_name and last_name");
+  }
+  if (fieldnames !== undefined) {
+    for (const [k, col] of Object.entries(headerMap)) {
+      if (!col || !col.trim()) {
+        continue;
+      }
+      if (!headerStringExistsInFieldnames(col.trim(), fieldnames)) {
+        errs.push(`column ${JSON.stringify(col)} for ${k} is not in the file header row`);
+      }
+    }
+  }
+  return errs;
 }
 
 function hasCompositeNameColumns(headerMap: Record<string, string>): boolean {
@@ -68,7 +177,7 @@ function hasCompositeNameColumns(headerMap: Record<string, string>): boolean {
  * Used by the XLSX importer to find the real header row under title/preamble rows.
  */
 export function isRecognizedTimesheetHeaderRow(fieldnames: (string | undefined)[]): boolean {
-  const headerMap = buildHeaderMap(fieldnames);
+  const headerMap = buildHeaderMapFromFieldnames(fieldnames);
   const hasName =
     "employee_name" in headerMap || hasCompositeNameColumns(headerMap);
   const hasCore =
@@ -306,29 +415,36 @@ function dictRowsFromText(text: string): { fieldnames: string[]; rows: Record<st
   return { fieldnames, rows };
 }
 
-export function iterSourceRows(csvText: string, maxDataRows: number | null = null): SourceRow[] {
+/** Header cells from the first line of CSV text (for column-mapping UI). */
+export function getTimesheetHeaderFieldnames(csvText: string): string[] {
+  const { fieldnames } = dictRowsFromText(csvText);
+  return fieldnames;
+}
+
+export interface IterSourceRowsOptions {
+  /** If set, merged with alias-based detection (overrides win for same canonical key). */
+  headerMapOverrides?: Partial<TimesheetHeaderMap>;
+  /** If set, used as the full map (no alias detection). Must pass {@link validateTimesheetHeaderMap}. */
+  headerMap?: TimesheetHeaderMap;
+}
+
+export function iterSourceRows(
+  csvText: string,
+  maxDataRows: number | null = null,
+  options?: IterSourceRowsOptions,
+): SourceRow[] {
   const { fieldnames, rows } = dictRowsFromText(csvText);
   if (fieldnames.length === 0) {
     throw new RowParseError(1, "CSV has no header row");
   }
-  const headerMap = buildHeaderMap(fieldnames);
-  const hasName =
-    "employee_name" in headerMap || hasCompositeNameColumns(headerMap);
-  const missing: string[] = (["shift_date", "start_time", "end_time"] as const)
-    .filter((f) => !(f in headerMap))
-    .map((f) => String(f));
-  if (!hasName) {
-    missing.push("employee_name (or First name + Last name)");
+  const headerMap =
+    options?.headerMap !== undefined
+      ? { ...options.headerMap }
+      : mergeHeaderMapWithOverrides(buildHeaderMapFromFieldnames(fieldnames), options?.headerMapOverrides, fieldnames);
+  const vErrs = validateTimesheetHeaderMap(headerMap, fieldnames);
+  if (vErrs.length) {
+    throw new RowParseError(1, vErrs.join("; "));
   }
-  if (missing.length) {
-    throw new RowParseError(
-      1,
-      "missing required columns (after alias map): " +
-        missing.join(", ") +
-        `; found headers: ${JSON.stringify(fieldnames)}`,
-    );
-  }
-
   const useSurrogateUserId = !("user_id" in headerMap);
 
   const out: SourceRow[] = [];

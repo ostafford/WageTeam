@@ -1,4 +1,4 @@
-import { iterSourceRows } from "./csvParse.js";
+import { iterSourceRows, type IterSourceRowsOptions } from "./csvParse.js";
 import { ConversionError } from "./errors.js";
 import { loadDepartments, loadEmployees, resolveDepartment, type EmployeeMapping } from "./mappings.js";
 import { escapeCsvField } from "./xlsxToCsv.js";
@@ -28,6 +28,8 @@ export type AuditMappingsResult =
   | { ok: true; unmappedEmployees: UnmappedEmployeeInfo[]; unmappedDepartments: UnmappedDepartmentInfo[] }
   | { ok: false; error: Error };
 
+export type OkAudit = Extract<AuditMappingsResult, { ok: true }>;
+
 /**
  * Scan a Connecteam timesheet against loaded mapping dicts. Does not throw for unmapped rows;
  * returns lists of unique gaps. Row parse errors return `ok: false`.
@@ -37,10 +39,11 @@ export function auditTimesheetMappings(
   departments: Record<string, string>,
   employees: Record<string, EmployeeMapping>,
   maxDataRows: number | null = null,
+  parseOptions?: IterSourceRowsOptions,
 ): AuditMappingsResult {
   let rows: ReturnType<typeof iterSourceRows>;
   try {
-    rows = iterSourceRows(timesheetCsvText, maxDataRows);
+    rows = iterSourceRows(timesheetCsvText, maxDataRows, parseOptions);
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e : new Error(String(e)) };
   }

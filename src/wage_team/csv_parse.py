@@ -67,6 +67,37 @@ def _build_header_map(fieldnames: Iterable[str]) -> dict[str, str]:
     return result
 
 
+def _merge_header_map(
+    fieldnames: Iterable[str],
+    *,
+    column_map: dict[str, str] | None,
+) -> dict[str, str]:
+    """Alias-based map with optional JSON overrides (canonical key -> exact header cell)."""
+    fn_list = [str(f) for f in fieldnames if f is not None and str(f).strip()]
+    fname_set = set(fn_list)
+    auto = _build_header_map(fn_list)
+    if not column_map:
+        return auto
+    out = dict(auto)
+    for k_raw, v_raw in column_map.items():
+        k = str(k_raw).strip()
+        v = str(v_raw).strip()
+        if not k or not v:
+            continue
+        if v not in fname_set:
+            raise RowParseError(
+                1,
+                "column_map: header "
+                + repr(v)
+                + " for field "
+                + repr(k)
+                + " not in file headers "
+                + repr(fn_list),
+            )
+        out[k] = v
+    return out
+
+
 def _has_composite_name_columns(header_map: dict[str, str]) -> bool:
     return "first_name" in header_map and "last_name" in header_map
 
@@ -214,13 +245,18 @@ class SourceRow:
     location: str
 
 
-def iter_source_rows(path: Path, *, max_data_rows: int | None = None) -> list[SourceRow]:
+def iter_source_rows(
+    path: Path,
+    *,
+    max_data_rows: int | None = None,
+    column_map: dict[str, str] | None = None,
+) -> list[SourceRow]:
     text = path.read_text(encoding="utf-8-sig").replace("\x00", "")
     reader = csv.DictReader(text.splitlines())
     if not reader.fieldnames:
         raise RowParseError(1, "CSV has no header row")
 
-    header_map = _build_header_map(reader.fieldnames)
+    header_map = _merge_header_map(reader.fieldnames, column_map=column_map)
     has_name = "employee_name" in header_map or _has_composite_name_columns(header_map)
     missing = [f for f in ("shift_date", "start_time", "end_time") if f not in header_map]
     if not has_name:

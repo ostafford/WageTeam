@@ -26,6 +26,28 @@ describe("convertFromTexts", () => {
     expect(actual).toBe(expected);
   });
 
+  it("fails on employee_name mismatch with one line per affected row (parity with CLI)", () => {
+    const csv = readFixture("pay_week_sample.csv");
+    const dept = readFixture(join("mappings", "departments.csv"));
+    const emp =
+      "connecteam_user_id,time_card_no,employee_name\n" +
+      "614,614,Ledger Name Only\n" +
+      "1001,1001,Jane Smith\n";
+    try {
+      convertFromTexts(csv, dept, emp);
+      expect.fail("expected ConversionError");
+    } catch (e) {
+      expect(e).toBeInstanceOf(ConversionError);
+      const msg = e instanceof Error ? e.message : "";
+      expect(msg).toContain("Conversion failed");
+      expect(msg.split("\n").filter((line) => line.includes("employee_name mismatch")).length).toBe(2);
+      expect(msg).toContain("Row 2:");
+      expect(msg).toContain("Row 3:");
+      expect(msg).toContain("Ledger Name Only");
+      expect(msg).toContain("Akira Kotagama");
+    }
+  });
+
   it("fails on unmapped department with message", () => {
     const csv = readFixture("unmapped_dept.csv");
     const dept = readFixture(join("mappings", "departments.csv"));

@@ -111,13 +111,14 @@ def convert_file(
     max_bytes_per_file: int | None = None,
     max_data_rows: int | None = None,
     break_paid_split: str = "midpoint",
+    column_map: dict[str, str] | None = None,
 ) -> str:
     dept_path, emp_path = _mapping_paths(mappings_dir)
     for p in (dept_path, emp_path, input_csv):
         _ensure_file_size_cap(p, max_bytes_per_file)
     departments = load_departments(dept_path)
     employees = load_employees(emp_path)
-    rows = iter_source_rows(input_csv, max_data_rows=max_data_rows)
+    rows = iter_source_rows(input_csv, max_data_rows=max_data_rows, column_map=column_map)
 
     work: dict[str, dict] = {}
     errors: list[str] = []

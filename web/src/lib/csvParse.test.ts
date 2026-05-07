@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { RowParseError } from "./errors.js";
 import {
+  buildExplicitTimesheetHeaderMap,
   isRecognizedTimesheetHeaderRow,
   iterSourceRows,
   parseDate,
   parseTime,
+  validateTimesheetHeaderMap,
 } from "./csvParse.js";
 
 const JS_STYLE_DATE =
@@ -129,8 +131,54 @@ describe("iterSourceRows", () => {
       iterSourceRows(csv);
     } catch (e) {
       const msg = e instanceof Error ? e.message : "";
-      expect(msg).toContain("employee_name (or First name + Last name)");
+      expect(msg).toContain("employee name");
     }
+  });
+
+  it("accepts non-standard headers via explicit headerMap", () => {
+    const csv =
+      "My Work Day,Clock In Here,Clock Out There,Who\n" +
+      "2026-01-01,09:00,17:00,Jane Smith\n";
+    const rows = iterSourceRows(csv, null, {
+      headerMap: {
+        shift_date: "My Work Day",
+        start_time: "Clock In Here",
+        end_time: "Clock Out There",
+        employee_name: "Who",
+      },
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.employeeName).toBe("Jane Smith");
+    expect(rows[0]!.connecteamUserId).toBe("Jane Smith");
+  });
+
+  it("applies headerMapOverrides for a non-aliased location column header", () => {
+    const csv =
+      "User ID,Employee Name,Date,Start Time,End Time,Total Break Time,Job,Site Name\n" +
+      "614,Akira Kotagama,2026-01-01,09:00,10:00,0,Public Bar,Downtown\n";
+    const rows = iterSourceRows(csv, null, { headerMapOverrides: { location: "Site Name" } });
+    expect(rows[0]!.location).toBe("Downtown");
+  });
+});
+
+describe("buildExplicitTimesheetHeaderMap", () => {
+  it("builds a valid map for custom headers", () => {
+    const fieldnames = ["My Work Day", "Clock In Here", "Clock Out There", "Who"];
+    const m = buildExplicitTimesheetHeaderMap({
+      fieldnames,
+      shift_date: "My Work Day",
+      start_time: "Clock In Here",
+      end_time: "Clock Out There",
+      nameMode: "single",
+      employee_name: "Who",
+    });
+    expect(validateTimesheetHeaderMap(m, fieldnames)).toEqual([]);
+    const rows = iterSourceRows(
+      "My Work Day,Clock In Here,Clock Out There,Who\n2026-01-01,09:00,17:00,X\n",
+      null,
+      { headerMap: m },
+    );
+    expect(rows[0]!.employeeName).toBe("X");
   });
 });
 

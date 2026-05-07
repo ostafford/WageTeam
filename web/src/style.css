@@ -65,7 +65,7 @@ html {
 body {
   margin: 0;
   padding: 1.5rem;
-  max-width: 40rem;
+  max-width: 48rem;
   background-color: var(--color-bg);
   color: var(--color-text);
 }
@@ -340,4 +340,104 @@ input[type="file"]:disabled {
 .note {
   font-size: 0.875rem;
   color: var(--color-text-muted);
+}
+
+.guided-wizard {
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 1rem 1.25rem;
+  margin-bottom: 1.25rem;
+  background-color: var(--color-bg);
+}
+
+.wiz-main-title {
+  margin: 0 0 0.5rem;
+  font-size: 1.1rem;
+}
+
+.wiz-step-label {
+  margin: 0 0 0.75rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+
+.wiz-panel {
+  min-height: 4rem;
+  margin-bottom: 1rem;
+}
+
+.wiz-title {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+
+.wiz-summary {
+  margin-top: 0.75rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 6px;
+  border: 1px solid var(--color-border);
+  font-size: 0.875rem;
+}
+
+.wiz-fieldset {
+  border: 1px dashed var(--color-border);
+  border-radius: 6px;
+  margin: 0.75rem 0;
+  padding: 0.5rem 0.75rem;
+}
+
+.wiz-fieldset label {
+  display: block;
+  margin: 0.35rem 0;
+  font-weight: 500;
+}
+
+.wiz-col-select {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  margin-bottom: 0.5rem;
+  padding: 0.35rem 0.45rem;
+  border-radius: 4px;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-bg);
+  color: var(--color-text);
+}
+
+.wiz-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.wiz-nav-btn {
+  margin-top: 0;
+}
+
+.wiz-nav-btn--primary {
+  font-weight: 600;
+}
+
+.wiz-primary-btn {
+  margin-top: 0.5rem;
+}
+
+.legacy-quick {
+  margin-top: 1rem;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  padding: 0.5rem 0.75rem;
+}
+
+.legacy-quick summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.legacy-quick[open] {
+  padding-bottom: 1rem;
 }
